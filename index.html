@@ -114,7 +114,6 @@ dialog h2:focus{outline:none}.pol .ph img{width:100%;height:100%;object-fit:cove
 .tog{display:flex;align-items:center;gap:8px;justify-content:flex-end;font-size:13px;color:var(--mute);margin-top:10px;min-height:44px}.tog input{width:20px;height:20px;min-height:0;accent-color:var(--red)}
 </style>
 <section class="page" id="p-wi" hidden>
-  <div class="acts" style="margin-bottom:12px"><button type="button" class="btn" id="wsend">相手に送る</button><button type="button" class="btn" id="wrecv">受け取る</button></div>
   <form class="qa" id="wif"><input id="wit" placeholder="ふたりでやりたいこと" required maxlength="80" aria-label="やりたいこと"><select id="wic" aria-label="種類"><option>行きたい</option><option>食べたい</option><option>やりたい</option></select></form>
   <div class="chips" id="chips"></div>
   <div class="prog"><span id="mtx"></span></div><div class="meter"><i id="mt" style="width:0"></i></div>
@@ -411,44 +410,13 @@ async function restore(f){
     dlg.close();render();toast(`${n}件を復元しました`)}catch(e){toast('このファイルは読み込めませんでした')}
 }
 
-// wish list: send to / receive from partner (no server)
-const b64e=str=>{const u=new TextEncoder().encode(str);let b='';for(let i=0;i<u.length;i+=8192)b+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(b).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
-const b64d=t=>{const b=atob(t.replace(/-/g,'+').replace(/_/g,'/'));const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return new TextDecoder().decode(u)};
-const CATS=['行きたい','食べたい','やりたい'];
-function wishPack(){const w=all('wish').map(x=>[x.k,x.text,CATS.indexOf(x.cat),x.done?1:0,x.doneDate||'',x.created||0,x.upd||x.created||0]);return b64e(JSON.stringify({f:settings().a||'',w}))}
-function wishUnpack(text){const m=String(text||'').match(/#w=([A-Za-z0-9_-]+)/);if(!m)return null;const o=JSON.parse(b64d(m[1]));if(!o||!Array.isArray(o.w))return null;
-  const list=o.w.filter(r=>Array.isArray(r)&&/^wi_[a-z0-9]+$/.test(r[0])&&typeof r[1]==='string').map(r=>({k:r[0],type:'wish',text:r[1].slice(0,80),cat:CATS[r[2]]||'やりたい',done:!!r[3],doneDate:/^\d{4}-\d{2}-\d{2}$/.test(r[4])?r[4]:'',created:+r[5]||Date.now(),upd:+r[6]||+r[5]||0}));
-  return{from:String(o.f||'').slice(0,20),list}}
-$('#wsend').onclick=async()=>{
-  const n=all('wish').length;if(!n)return toast('やりたいことがまだありません');
-  const url=location.origin+location.pathname+'#w='+wishPack();
-  const text=`${settings().a?settings().a+'から':''}やりたいことリスト（${n}件）\nあしあとの「受け取る」に貼り付けてね\n${url}`;
-  try{if(navigator.share){await navigator.share({text});return}}catch(e){if(e.name==='AbortError')return}
-  try{await navigator.clipboard.writeText(text);toast('コピーしました。LINEなどに貼って送ってください')}catch(e){openDlg(`<div class="sh"><h2>この文を送ってください</h2><textarea rows="6" readonly>${esc(text)}</textarea><div class="acts"><button class="btn p" data-close>閉じる</button></div></div>`)}
-};
-function wishReceive(text){
-  let r=null;try{r=wishUnpack(text)}catch(e){}
-  if(!r)return toast('やりたいことリストが見つかりませんでした');
-  const add=r.list.filter(w=>!items.has(w.k)),upd=r.list.filter(w=>{const l=items.get(w.k);return l&&(w.upd||0)>(l.upd||l.created||0)});
-  openDlg(`<div class="sh"><h2>${r.from?esc(r.from)+'から':''}届いたリスト</h2><p style="margin:0">${r.list.length}件のうち、新しいもの ${add.length}件、変わったもの ${upd.length}件を取り込みます。</p><div class="acts"><button class="btn g" data-close>やめる</button><button class="btn p" id="wimp"${add.length+upd.length?'':' disabled'}>取り込む</button></div></div>`);
-  $('#wimp').onclick=async()=>{for(const w of [...add,...upd])await put(w);dlg.close();go('wi');toast(`${add.length+upd.length}件を取り込みました`)};
-}
-$('#wrecv').onclick=()=>{
-  openDlg(`<form class="sh" id="wrf"><h2>リストを受け取る</h2><p class="small mute" style="margin:0">相手から届いたメッセージを、そのまま全部貼り付けてください。</p><textarea id="wrt" rows="5" required placeholder="ここに貼り付け"></textarea><div class="acts"><button type="button" class="btn" id="wpaste">貼り付け</button><button class="btn p">次へ</button></div></form>`);
-  $('#wpaste').onclick=async()=>{try{$('#wrt').value=await navigator.clipboard.readText()}catch(e){toast('長押しして貼り付けてください')}};
-  $('#wrf').onsubmit=e=>{e.preventDefault();wishReceive($('#wrt').value)};
-};
-
 async function init(){
   try{const t=sessionStorage.getItem('futari-tab');if(TITLES[t])go(t)}catch(e){}
   render();
   try{idb=await idbOpen('ashiato','items');const list=await itx(idb,'readonly',s=>s.getAll());items=new Map((list||[]).map(v=>[v.k,v]))}catch(e){toast('この端末ではデータを保存できません')}
   mode='local';render();
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-  checkHash();
 }
-function checkHash(){if(location.hash.startsWith('#w=')){const h=location.href;history.replaceState(null,'',location.pathname);wishReceive(h)}}
-window.addEventListener('hashchange',()=>{if(mode==='local')checkHash()});
 init();
 setInterval(()=>{if(mode!=='loading')renderHome()},60000);
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
