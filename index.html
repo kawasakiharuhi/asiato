@@ -98,7 +98,6 @@ dialog h2:focus{outline:none}.pol .ph img{width:100%;height:100%;object-fit:cove
 .pol .cap{font-family:"Klee One",serif;font-size:15px;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pol .dt{font-size:12px;color:#5b6a75}
 </style>
 <section class="page" id="p-al" hidden>
-  <div class="seg" id="alseg"><button data-w="me" aria-pressed="true">自分</button><button data-w="you" aria-pressed="false">相手</button></div>
   <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="思い出をさがす" aria-label="思い出をさがす"></div>
   <div class="grid" id="grid"></div>
 </section>
@@ -115,6 +114,7 @@ dialog h2:focus{outline:none}.pol .ph img{width:100%;height:100%;object-fit:cove
 .tog{display:flex;align-items:center;gap:8px;justify-content:flex-end;font-size:13px;color:var(--mute);margin-top:10px;min-height:44px}.tog input{width:20px;height:20px;min-height:0;accent-color:var(--red)}
 </style>
 <section class="page" id="p-wi" hidden>
+  <div class="acts" style="margin-bottom:12px"><button type="button" class="btn" id="wsend">相手に送る</button><button type="button" class="btn" id="wrecv">受け取る</button></div>
   <form class="qa" id="wif"><input id="wit" placeholder="ふたりでやりたいこと" required maxlength="80" aria-label="やりたいこと"><select id="wic" aria-label="種類"><option>行きたい</option><option>食べたい</option><option>やりたい</option></select></form>
   <div class="chips" id="chips"></div>
   <div class="prog"><span id="mtx"></span></div><div class="meter"><i id="mt" style="width:0"></i></div>
@@ -186,12 +186,9 @@ img[data-p]:not([src]){visibility:hidden}.who{font-size:13px;color:var(--mute)}
 #toast button{background:none;border:0;color:inherit;font-weight:700;min-height:40px;padding:0 10px;cursor:pointer;text-decoration:underline}
 </style>
 <dialog id="dlg"></dialog>
-<div class="gate" id="gate" hidden></div>
 <div id="toast" role="status"><span></span><button hidden>元に戻す</button></div>
 </div>
 
-<script src="config.js"></script>
-<script src="supabase.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -218,52 +215,26 @@ const MAP={"1":"M260.6,94.3L263,90.9L263,88.6L261.7,86.1L262.1,84.4L261.4,82.9L2
 const REG=['北海道・東北','関東','中部','近畿','中国','四国','九州・沖縄'];
 const pname=c=>{const p=PREF.find(p=>p[0]===c);return p?(c===1?'北海道':c===13?'東京都':c===26||c===27?p[1]+'府':p[1]+'県'):''};
 
-let items=new Map(),mode='loading',tab='home',cat='すべて',showDone=true,alWho='me',dlgRefresh=null;
+let items=new Map(),mode='loading',tab='home',cat='すべて',showDone=true,dlgRefresh=null;
 const all=t=>[...items.values()].filter(v=>v&&v.type===t);
 const settings=()=>items.get('settings')||{};
-const lsGet=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
-const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 
-// server
-const CFG=(()=>{const c=window.ASHIATO_CONFIG||{},s=lsGet('ashiato-config',{});return{url:(c.url||s.url||'').trim(),key:(c.key||s.key||'').trim()}})();
-let sb=null,me=null,space=lsGet('ashiato-space',null),members=lsGet('ashiato-members',[]),chan=null;
-const meId=()=>me?.id||lsGet('ashiato-me','');
-const myName=()=>members.find(m=>m.user_id===meId())?.name||'';
-const partner=()=>members.find(m=>m.user_id!==meId());
-const mine=v=>!v.by||v.by===meId();
-const rowToItem=r=>({...r.data,k:r.k,type:r.type,by:r.by});
-
-// cache on this phone (for quick start and offline viewing)
-let cdb=null;
+// this phone's storage
+let idb=null;
 function idbOpen(name,store){return new Promise((r,j)=>{const q=indexedDB.open(name,1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains(store))q.result.createObjectStore(store,{keyPath:'k'})};q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})}
 function itx(db,m,f){return new Promise((r,j)=>{if(!db)return j(new Error('no db'));const t=db.transaction('items',m);const q=f(t.objectStore('items'));t.oncomplete=()=>r(q&&q.result);t.onerror=()=>j(t.error);t.onabort=()=>j(t.error)})}
-const cachePut=v=>itx(cdb,'readwrite',s=>s.put(v)).catch(()=>{});
-const cacheDel=k=>itx(cdb,'readwrite',s=>s.delete(k)).catch(()=>{});
-const cacheAll=()=>itx(cdb,'readwrite',s=>{s.clear();for(const v of items.values())s.put(v)}).catch(()=>{});
+async function put(v){items.set(v.k,v);render();try{await itx(idb,'readwrite',s=>s.put(v))}catch(e){toast('保存に失敗しました（容量不足の可能性）')}}
+async function del(k){items.delete(k);render();try{await itx(idb,'readwrite',s=>s.delete(k))}catch(e){toast('削除に失敗しました')}}
 
-async function put(v){if(!v.by&&meId()&&v.type!=='settings')v={...v,by:meId()};items.set(v.k,v);render();cachePut(v);
-  if(!sb||!space)return;const{error}=await sb.from('items').upsert({space_id:space.id,k:v.k,type:v.type,data:v,by:v.by||null,updated_at:new Date().toISOString()});if(error)toast('保存できませんでした。電波を確認してください')}
-async function del(k){items.delete(k);render();cacheDel(k);if(!sb||!space)return;const{error}=await sb.from('items').delete().eq('space_id',space.id).eq('k',k);if(error)toast('削除できませんでした。電波を確認してください')}
-
-// photos
-const PATH_RE=/^[0-9a-f-]{36}\/[0-9a-z-]+\.jpg$/;
-const okP=p=>p&&((typeof p.p==='string'&&PATH_RE.test(p.p))||safeSrc(p.u));
+// photos (kept on this phone)
+const okP=p=>p&&safeSrc(p.u);
 const photosOf=m=>(Array.isArray(m.photos)?m.photos:(m.photo?[{u:m.photo}]:[])).filter(okP);
-const imgT=(p,x='')=>p.p?`<img data-p="${esc(p.p)}" alt=""${x}>`:`<img src="${esc(safeSrc(p.u))}" alt=""${x}>`;
-const urls=new Map();
-async function hydrate(root){
-  if(!sb)return;const imgs=[...(root||document).querySelectorAll('img[data-p]')];if(!imgs.length)return;const now=Date.now();
-  const need=[...new Set(imgs.map(i=>i.dataset.p))].filter(p=>!((urls.get(p)?.exp||0)>now));
-  try{for(let i=0;i<need.length;i+=100){const{data}=await sb.storage.from('photos').createSignedUrls(need.slice(i,i+100),21600);for(const d of data||[])if(d.signedUrl&&!d.error)urls.set(d.path,{u:d.signedUrl,exp:now+21e6})}}catch(e){}
-  for(const i of imgs){const c=urls.get(i.dataset.p);if(c&&i.getAttribute('src')!==c.u)i.src=c.u}
-}
-async function upPhoto(file){const b=await shrink(file,1600,.82);if(!b)throw new Error('image');const p=`${space.id}/${crypto.randomUUID()}.jpg`;const{error}=await sb.storage.from('photos').upload(p,b,{contentType:'image/jpeg',cacheControl:'31536000'});if(error)throw error;return p}
-async function gc(paths){paths=paths.filter(p=>p&&PATH_RE.test(p));if(paths.length&&sb)try{await sb.storage.from('photos').remove(paths)}catch(e){}}
+const imgT=(p,x='')=>`<img src="${esc(safeSrc(p.u))}" alt=""${x}>`;
+async function upPhoto(file){const b=await shrink(file,1400,.82);if(!b)throw new Error('image');return toDataURL(b)}
 
 let tt;
 function toast(msg,undo){const t=$('#toast'),b=t.querySelector('button');t.querySelector('span').textContent=msg;b.hidden=!undo;b.onclick=()=>{undo();t.style.display='none'};t.style.display='flex';clearTimeout(tt);tt=setTimeout(()=>{t.style.display='none'},5000)}
-function removeWithUndo(v,label,extra=[]){const vs=[v,...extra];let undone=false;for(const x of vs)del(x.k);toast(`「${label}」を削除しました`,()=>{undone=true;for(const x of vs)put(x)});
-  const ps=vs.flatMap(x=>x.type==='pphoto'?[x.p]:photosOf(x).map(p=>p.p));if(ps.some(Boolean))setTimeout(()=>{if(!undone&&!vs.some(x=>items.has(x.k)))gc(ps)},7000)}
+function removeWithUndo(v,label,extra=[]){const vs=[v,...extra];for(const x of vs)del(x.k);toast(`「${label}」を削除しました`,()=>{for(const x of vs)put(x)})}
 
 function nextOcc(d,yearly){const t=today();if(!yearly)return d;let n=new Date(t.getFullYear(),d.getMonth(),d.getDate());if(n<t)n=new Date(t.getFullYear()+1,d.getMonth(),d.getDate());return n}
 
@@ -273,13 +244,13 @@ function renderHome(){
   const w=all('wish');
   $('#quick').innerHTML=`<button data-go="ev"><b>${all('event').length}</b><span>記念日</span></button><button data-go="al"><b>${all('mem').length}</b><span>思い出</span></button><button data-go="mp"><b>${all('pref').length}/47</b><span>行った都道府県</span></button><button data-go="wi"><b>${w.filter(x=>x.done).length}/${w.length}</b><span>やりたい達成</span></button>`;
   if(!st){
-    if(!$('#sf'))sh.innerHTML=`<div class="top">${rings}はじめに</div><form class="setup" id="sf"><label>付き合い始めた日<input id="ss" type="date" required></label><button class="btn p">はじめる</button></form>`;
-    $('#sf').onsubmit=e=>{e.preventDefault();put({...settings(),k:'settings',type:'settings',start:$('#ss').value})};
+    if(!$('#sf'))sh.innerHTML=`<div class="top">${rings}はじめに</div><form class="setup" id="sf"><label>あなたの名前<input id="sa" maxlength="20" value="${esc(s.a)}"></label><label>恋人の名前<input id="sb" maxlength="20" value="${esc(s.b)}"></label><label>付き合い始めた日<input id="ss" type="date" required></label><button class="btn p">はじめる</button></form>`;
+    $('#sf').onsubmit=e=>{e.preventDefault();put({...settings(),k:'settings',type:'settings',a:$('#sa').value.trim(),b:$('#sb').value.trim(),start:$('#ss').value})};
     $('#up').innerHTML='<li style="display:block"><span class="mute small">付き合い始めた日を入れると、100日ごとの記念日や周年記念までの日数がここに並びます。</span></li>';
     return;
   }
   const days=diff(st,t)+1;
-  const nm=(members.length?[myName(),partner()?.name]:[s.a,s.b]).filter(Boolean).map(esc).join(' と ');
+  const nm=[s.a,s.b].filter(Boolean).map(esc).join(' と ');
   sh.innerHTML=`<div class="top">${rings}付き合って</div><div class="num">${days>0?days.toLocaleString():0}<span class="unit">日目</span></div><div class="since">${jd(st)} から</div>${nm?`<div class="names">${nm}</div>`:''}`;
   const ups=[];
   if(days>0){
@@ -301,8 +272,8 @@ function renderEvents(){
 
 function renderAlbum(){
   const q=$('#q').value.trim().toLowerCase();
-  const l=all('mem').filter(m=>(alWho==='me')===mine(m)).filter(m=>!q||((m.title||'')+' '+(m.text||'')).toLowerCase().includes(q)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.created||0)-(a.created||0));
-  $('#grid').innerHTML=l.length?l.map(m=>{const ps=photosOf(m),d=pd(m.date);return `<button class="pol" data-mem="${esc(m.k)}"><div class="ph">${ps.length>1?`<span class="cnt">${ps.length}枚</span>`:''}${ps[0]?imgT(ps[0],' loading="lazy"'):`<span>${esc(m.text||m.title)}</span>`}</div><div class="cap">${esc(m.title||'無題')}</div><div class="dt">${d?jd(d):''}</div></button>`}).join(''):`<div class="empty" style="grid-column:1/-1">${q?'見つかりませんでした':alWho==='me'?'右下の＋から、デートの写真やひとことを残していきましょう。':(partner()?'相手の思い出はまだありません。':'相手がまだ参加していません。設定の招待コードを伝えてください。')}</div>`;
+  const l=all('mem').filter(m=>!q||((m.title||'')+' '+(m.text||'')).toLowerCase().includes(q)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.created||0)-(a.created||0));
+  $('#grid').innerHTML=l.length?l.map(m=>{const ps=photosOf(m),d=pd(m.date);return `<button class="pol" data-mem="${esc(m.k)}"><div class="ph">${ps.length>1?`<span class="cnt">${ps.length}枚</span>`:''}${ps[0]?imgT(ps[0],' loading="lazy"'):`<span>${esc(m.text||m.title)}</span>`}</div><div class="cap">${esc(m.title||'無題')}</div><div class="dt">${d?jd(d):''}</div></button>`}).join(''):`<div class="empty" style="grid-column:1/-1">${q?'見つかりませんでした':'右下の＋から、デートの写真やひとことを残していきましょう。'}</div>`;
 }
 
 function renderWish(){
@@ -327,24 +298,20 @@ function prefTap(e){
   if(!items.get(k)){put({k,type:'pref',code:c,date:'',memo:'',created:Date.now()});toast(`${pname(c)}に色をつけました`,()=>del(k));return}
   prefSheet(c);
 }
-function prefSheet(c,who='me'){
+function prefSheet(c){
   const k='pf_'+c,p=items.get(k);if(!p)return;
   openDlg(`<form class="sh" id="pff"><h2>${pname(c)}</h2><label>行った日（任意）<input type="date" id="pfd" value="${esc(p.date)}"></label><label>メモ（任意）<textarea id="pfm" rows="2" maxlength="500" placeholder="例：ひつまぶしを食べた">${esc(p.memo)}</textarea></label>
-  <div class="seg" id="pfseg"><button type="button" data-w="me">自分の写真</button><button type="button" data-w="you">相手の写真</button></div>
   <div class="pgrid" id="pfg"></div><p class="who" id="pfe" hidden></p>
   <label class="pick" id="pfadd"><span id="pft">写真を追加（複数OK）</span><input type="file" id="pfi" accept="image/*" multiple></label>
   <div class="acts"><button type="button" class="btn g" id="pfx">色を外す</button><button class="btn p">保存</button></div></form>`);
   const shots=()=>all('pphoto').filter(x=>x.code===c&&okP(x)).sort((a,b)=>(a.created||0)-(b.created||0));
-  const draw=()=>{const l=shots().filter(x=>(who==='me')===mine(x));
-    for(const bt of $('#pfseg').children)bt.setAttribute('aria-pressed',bt.dataset.w===who);
+  const draw=()=>{const l=shots();
     $('#pfg').innerHTML=l.map(x=>`<button type="button" data-ph="${esc(x.k)}">${imgT(x)}</button>`).join('');
-    const e=$('#pfe');e.hidden=!!l.length;e.textContent=who==='me'?'まだ写真はありません':'相手の写真はまだありません';
-    $('#pfadd').hidden=who!=='me';hydrate($('#pfg'))};
+    const e=$('#pfe');e.hidden=!!l.length;e.textContent='まだ写真はありません'};
   dlgRefresh=draw;draw();
-  $('#pfseg').onclick=e=>{const w=e.target.closest('[data-w]');if(w){who=w.dataset.w;draw()}};
-  $('#pfg').onclick=e=>{const x=e.target.closest('[data-ph]');if(!x)return;const l=shots().filter(v=>(who==='me')===mine(v));viewer(l,l.findIndex(v=>v.k===x.dataset.ph),()=>prefSheet(c,who),pname(c))};
-  $('#pfi').onchange=async()=>{const fs=[...$('#pfi').files];$('#pfi').value='';if(!fs.length)return;if(!sb||!space)return toast('オンラインのときに追加してください');
-    let ok=0;for(let i=0;i<fs.length;i++){$('#pft').textContent=`アップロード中… ${i+1}/${fs.length}`;try{const path=await upPhoto(fs[i]);await put({k:uid('pp_'),type:'pphoto',code:c,p:path,created:Date.now()});ok++}catch(err){}}
+  $('#pfg').onclick=e=>{const x=e.target.closest('[data-ph]');if(!x)return;const l=shots();viewer(l,l.findIndex(v=>v.k===x.dataset.ph),()=>prefSheet(c),pname(c))};
+  $('#pfi').onchange=async()=>{const fs=[...$('#pfi').files];$('#pfi').value='';if(!fs.length)return;
+    let ok=0;for(let i=0;i<fs.length;i++){$('#pft').textContent=`保存中… ${i+1}/${fs.length}`;try{const u=await upPhoto(fs[i]);await put({k:uid('pp_'),type:'pphoto',code:c,u,created:Date.now()});ok++}catch(err){}}
     $('#pft').textContent='写真を追加（複数OK）';if(ok<fs.length)toast('読み込めない写真がありました');draw()};
   $('#pfx').onclick=()=>{dlg.close();removeWithUndo(p,pname(c),shots())};
   $('#pff').onsubmit=ev=>{ev.preventDefault();dlg.close();put({...p,date:$('#pfd').value,memo:$('#pfm').value.trim()})};
@@ -362,8 +329,8 @@ $('#jp').onclick=prefTap;$('#rg').onclick=prefTap;
 
 function render(){
   renderHome();renderEvents();renderAlbum();renderMap();renderWish();
-  $('#st').textContent=mode==='cloud'?(partner()?'ふたりで共有中':'相手の参加待ち'):mode==='offline'?'オフライン（見るだけ）':'読み込み中…';
-  hydrate(document);if(dlgRefresh&&dlg.open)dlgRefresh();
+  $('#st').textContent=mode==='local'?'この端末に保存':'読み込み中…';
+  if(dlgRefresh&&dlg.open)dlgRefresh();
 }
 
 // navigation
@@ -374,7 +341,7 @@ window.addEventListener('scroll',()=>$('#bar').classList.toggle('sc',scrollY>4),
 
 // dialog (bottom sheet)
 const dlg=$('#dlg');
-function openDlg(html){dlgRefresh=null;dlg.onkeydown=null;dlg.innerHTML=html.replace('<h2>','<h2 tabindex="-1" autofocus>');try{if(!dlg.open)dlg.showModal()}catch(e){dlg.setAttribute('open','')}hydrate(dlg)}
+function openDlg(html){dlgRefresh=null;dlg.onkeydown=null;dlg.innerHTML=html.replace('<h2>','<h2 tabindex="-1" autofocus>');try{if(!dlg.open)dlg.showModal()}catch(e){dlg.setAttribute('open','')}}
 dlg.addEventListener('click',e=>{if(e.target===dlg||e.target.closest('[data-close]'))dlg.close()});
 
 // events
@@ -386,7 +353,7 @@ $('#evl').onclick=e=>{const b=e.target.closest('[data-del]');const v=b&&items.ge
 $('#wif').onsubmit=e=>{e.preventDefault();const t=$('#wit').value.trim();if(!t)return;put({k:uid('wi_'),type:'wish',text:t,cat:$('#wic').value,done:false,created:Date.now()});$('#wit').value=''};
 $('#chips').onclick=e=>{const c=e.target.dataset.cat;if(c){cat=c;renderWish()}};
 $('#sd').onchange=e=>{showDone=e.target.checked;renderWish()};
-$('#wl').onchange=e=>{const k=e.target.dataset.done;const v=k&&items.get(k);if(v)put({...v,done:e.target.checked,doneDate:e.target.checked?fd(today()):''})};
+$('#wl').onchange=e=>{const k=e.target.dataset.done;const v=k&&items.get(k);if(v)put({...v,done:e.target.checked,doneDate:e.target.checked?fd(today()):'',upd:Date.now()})};
 $('#wl').onclick=e=>{const b=e.target.closest('[data-wdel]');const v=b&&items.get(b.dataset.wdel);if(v)removeWithUndo(v,v.text)};
 
 // album
@@ -397,7 +364,7 @@ function memForm(m){
   m=m||{date:fd(today()),title:'',text:''};
   let keep=photosOf(m).slice(),add=[];const MAX=10;
   openDlg(`<form class="sh" id="mf"><h2>${m.k?'思い出を編集':'思い出を追加'}</h2><div class="thumbs" id="ths"></div><label class="pick"><span id="pkt">写真をえらぶ（複数OK・任意）</span><input type="file" id="mp" accept="image/*" multiple></label><label>日付<input type="date" id="md" value="${esc(m.date)}" required></label><label>タイトル<input id="mt2" maxlength="60" value="${esc(m.title)}" placeholder="例：水族館デート"></label><label>ひとこと<textarea id="mx" rows="3" maxlength="2000" placeholder="その日のこと">${esc(m.text)}</textarea></label><div class="acts"><button type="button" class="btn g" data-close>やめる</button><button class="btn p" id="msv">保存</button></div></form>`);
-  const draw=()=>{$('#ths').innerHTML=keep.map((p,i)=>`<div class="th">${imgT(p)}<button type="button" data-rk="${i}" aria-label="この写真を外す">×</button></div>`).join('')+add.map((a,i)=>`<div class="th"><img src="${a.url}" alt=""><button type="button" data-ra="${i}" aria-label="この写真を外す">×</button></div>`).join('');const n=keep.length+add.length;$('#pkt').textContent=n?`写真を追加（${n}/${MAX}枚）`:'写真をえらぶ（複数OK・任意）';hydrate($('#ths'))};
+  const draw=()=>{$('#ths').innerHTML=keep.map((p,i)=>`<div class="th">${imgT(p)}<button type="button" data-rk="${i}" aria-label="この写真を外す">×</button></div>`).join('')+add.map((a,i)=>`<div class="th"><img src="${a.url}" alt=""><button type="button" data-ra="${i}" aria-label="この写真を外す">×</button></div>`).join('');const n=keep.length+add.length;$('#pkt').textContent=n?`写真を追加（${n}/${MAX}枚）`:'写真をえらぶ（複数OK・任意）'};
   draw();
   $('#ths').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.rk!==undefined)keep.splice(+b.dataset.rk,1);else{const[x]=add.splice(+b.dataset.ra,1);URL.revokeObjectURL(x.url)}draw()};
   $('#mp').onchange=()=>{const fs=[...$('#mp').files];const room=MAX-keep.length-add.length;if(fs.length>room)toast(`写真は1つの思い出に${MAX}枚までです`);for(const f of fs.slice(0,Math.max(0,room)))add.push({f,url:URL.createObjectURL(f)});$('#mp').value='';draw()};
@@ -406,19 +373,16 @@ function memForm(m){
     const v={...m,k:m.k||uid('me_'),type:'mem',date:$('#md').value,title:$('#mt2').value.trim(),text:$('#mx').value.trim(),created:m.created||Date.now()};
     delete v.photo;delete v.photoId;
     const out=keep.slice();
-    if(add.length&&(!sb||!space)){toast('写真はオンラインのときに追加してください');btn.disabled=false;return}
-    try{for(let i=0;i<add.length;i++){btn.textContent=`アップロード中… ${i+1}/${add.length}`;out.push({p:await upPhoto(add[i].f)})}
-    }catch(err){toast('アップロードできない写真がありました。電波や写真を確かめてください');btn.disabled=false;btn.textContent='保存';return}
+    try{for(let i=0;i<add.length;i++){btn.textContent=`保存中… ${i+1}/${add.length}`;out.push({u:await upPhoto(add[i].f)})}
+    }catch(err){toast('読み込めない写真がありました。別の写真でお試しください');btn.disabled=false;btn.textContent='保存';return}
     v.photos=out;for(const a of add)URL.revokeObjectURL(a.url);
-    const gone=photosOf(m).filter(p=>p.p&&!keep.includes(p)).map(p=>p.p);
-    dlg.close();await put(v);gc(gone);
+    dlg.close();put(v);
   };
 }
 $('#q').oninput=renderAlbum;
-$('#alseg').onclick=e=>{const b=e.target.closest('[data-w]');if(!b)return;alWho=b.dataset.w;for(const x of $('#alseg').children)x.setAttribute('aria-pressed',x===b);renderAlbum();hydrate($('#grid'))};
 $('#grid').onclick=e=>{const b=e.target.closest('[data-mem]');const m=b&&items.get(b.dataset.mem);if(!m)return;const ps=photosOf(m),d=pd(m.date);
   const gal=ps.length?`<div class="gal" id="gal">${ps.map(p=>`<div>${imgT(p)}</div>`).join('')}</div>${ps.length>1?`<div class="gnav"><button type="button" id="gp" aria-label="前の写真">‹</button>${ps.map((_,i)=>`<i class="${i?'':'on'}"></i>`).join('')}<button type="button" id="gn" aria-label="次の写真">›</button></div>`:''}`:'';
-  openDlg(`<div class="sh dv">${gal}<div class="small mute">${d?jd(d):''}${mine(m)?'':`・${esc(partner()?.name||'相手')}`}</div><h2>${esc(m.title||'無題')}</h2>${m.text?`<p>${esc(m.text)}</p>`:''}<div class="acts"><button class="btn g" id="mdel">削除</button><button class="btn" id="medit">編集</button><button class="btn p" data-close>閉じる</button></div></div>`);
+  openDlg(`<div class="sh dv">${gal}<div class="small mute">${d?jd(d):''}</div><h2>${esc(m.title||'無題')}</h2>${m.text?`<p>${esc(m.text)}</p>`:''}<div class="acts"><button class="btn g" id="mdel">削除</button><button class="btn" id="medit">編集</button><button class="btn p" data-close>閉じる</button></div></div>`);
   const g=$('#gal');
   if(g&&ps.length>1){const idx=()=>Math.round(g.scrollLeft/g.clientWidth);const goI=i=>g.scrollTo({left:Math.max(0,Math.min(ps.length-1,i))*g.clientWidth,behavior:'smooth'});
     $('#gp').onclick=()=>goI(idx()-1);$('#gn').onclick=()=>goI(idx()+1);
@@ -429,109 +393,63 @@ $('#grid').onclick=e=>{const b=e.target.closest('[data-mem]');const m=b&&items.g
   $('#mdel').onclick=()=>{dlg.close();removeWithUndo(m,m.title||'無題')};
 };
 
-$('#fab').onclick=()=>{if(tab==='ev')evForm();else if(tab==='al'){if(alWho!=='me')$('#alseg').firstElementChild.click();memForm()}};
+$('#fab').onclick=()=>{if(tab==='ev')evForm();else if(tab==='al')memForm()};
 
 // settings
-$('#gear').onclick=async()=>{
-  const s=settings(),pt=partner();
-  let hasOld=false;if(!lsGet('ashiato-migrated',false))try{const o=await idbOpen('ashiato','items');hasOld=((await itx(o,'readonly',st=>st.count()))||0)>0;o.close()}catch(e){}
-  openDlg(`<form class="sh" id="sf2"><h2>設定</h2><label>あなたの名前<input id="myn" maxlength="20" value="${esc(myName())}"></label><label>付き合い始めた日<input id="ss2" type="date" value="${esc(s.start)}"></label>
-  <div class="invite">${pt?`相手：${esc(pt.name||'名前なし')}（参加ずみ）`:'相手はまだ参加していません。このコードを伝えてください'}<br>招待コード<b>${esc(space?.code||'—')}</b></div>
-  <div class="acts"><button type="button" class="btn" id="bk">バックアップを保存</button>${hasOld?'<button type="button" class="btn" id="mig">前のデータを移す</button>':''}</div>
-  <p class="small mute" style="margin:0">${esc(me?.email||'')} でログイン中</p>
-  <div class="acts"><button type="button" class="btn g" id="lo">ログアウト</button><button class="btn p">保存</button></div></form>`);
-  $('#sf2').onsubmit=async e=>{e.preventDefault();dlg.close();const n=$('#myn').value.trim(),st=$('#ss2').value;
-    if(sb&&space&&n!==myName()){const{error}=await sb.from('members').update({name:n}).eq('space_id',space.id).eq('user_id',meId());if(!error){members=members.map(m=>m.user_id===meId()?{...m,name:n}:m);lsSet('ashiato-members',members)}}
-    if(st!==(s.start||''))put({...s,k:'settings',type:'settings',start:st});else render()};
-  $('#bk').onclick=backup;
-  $('#lo').onclick=async()=>{try{await sb?.auth.signOut()}catch(e){}for(const k of ['ashiato-space','ashiato-members','ashiato-me'])localStorage.removeItem(k);try{await itx(cdb,'readwrite',x=>x.clear())}catch(e){}location.reload()};
-  if(hasOld)$('#mig').onclick=migrate;
-};
+$('#gear').onclick=()=>{const s=settings();openDlg(`<form class="sh" id="sf2"><h2>ふたりの設定</h2><label>あなたの名前<input id="sa2" maxlength="20" value="${esc(s.a)}"></label><label>恋人の名前<input id="sb2" maxlength="20" value="${esc(s.b)}"></label><label>付き合い始めた日<input id="ss2" type="date" required value="${esc(s.start)}"></label><p class="small mute" style="margin:0">データはこの端末の中だけに保存されています。機種変更やアプリを消す前にバックアップを保存してください。</p><div class="acts"><button type="button" class="btn" id="bk">バックアップを保存</button><label class="btn" style="display:grid;place-items:center;color:var(--ink);font-size:16px">復元する<input type="file" id="rs" accept="application/json,.json" hidden></label></div><div class="acts"><button type="button" class="btn g" data-close>やめる</button><button class="btn p">保存</button></div></form>`);
+  $('#sf2').onsubmit=e=>{e.preventDefault();dlg.close();put({...s,k:'settings',type:'settings',a:$('#sa2').value.trim(),b:$('#sb2').value.trim(),start:$('#ss2').value})};
+  $('#bk').onclick=backup;$('#rs').onchange=e=>{const f=e.target.files[0];if(f)restore(f)}};
 async function backup(){
-  const blob=new Blob([JSON.stringify({app:'ashiato',v:2,at:new Date().toISOString(),items:[...items.values()]})],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({app:'ashiato',v:3,at:new Date().toISOString(),items:[...items.values()]})],{type:'application/json'});
   const name=`ashiato-backup-${fd(today())}.json`;const file=new File([blob],name,{type:'application/json'});
   try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}catch(e){if(e.name==='AbortError')return}
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
 }
-// move data saved by the older one-phone version
-async function migrate(){
-  if(!sb||!space)return toast('オンラインのときに実行してください');
-  const btn=$('#mig');btn.disabled=true;let n=0;
-  try{const o=await idbOpen('ashiato','items');const list=(await itx(o,'readonly',st=>st.getAll()))||[];o.close();
-    for(const v0 of list){if(!v0||typeof v0.k!=='string')continue;btn.textContent=`移しています… ${++n}/${list.length}`;
-      if(v0.type==='settings'){const s=settings();if(!s.start&&v0.start)await put({...s,k:'settings',type:'settings',start:v0.start});continue}
-      if(!['event','mem','wish','pref'].includes(v0.type))continue;
-      const v={...v0,by:meId()};
-      if(v.type==='mem'){const out=[];for(const p of photosOf(v0)){if(p.p){out.push(p);continue}try{const b=await (await fetch(p.u)).blob();out.push({p:await upPhoto(new File([b],'a.jpg',{type:b.type||'image/jpeg'}))})}catch(e){}}v.photos=out;delete v.photo;delete v.photoId}
-      if(v.type==='pref'&&items.has(v.k))continue;
-      await put(v)}
-    lsSet('ashiato-migrated',true);dlg.close();toast('前のデータを移しました')}catch(e){btn.disabled=false;btn.textContent='前のデータを移す';toast('移せませんでした。電波を確認してください')}
+async function restore(f){
+  try{const o=JSON.parse(await f.text());const list=Array.isArray(o.items)?o.items:[];const ok=['settings','event','mem','wish','pref','pphoto'];let n=0;
+    for(const v of list){if(v&&typeof v.k==='string'&&ok.includes(v.type)){items.set(v.k,v);await itx(idb,'readwrite',s=>s.put(v));n++}}
+    dlg.close();render();toast(`${n}件を復元しました`)}catch(e){toast('このファイルは読み込めませんでした')}
 }
 
-// sign in / pair
-const gate=$('#gate');
-const gateErr=e=>{const m=String(e?.message||e||'');return /Invalid login/i.test(m)?'メールアドレスかパスワードが違います':/already registered|already been registered/i.test(m)?'このメールアドレスはもう登録されています。ログインしてください':/Password should be|at least 6/i.test(m)?'パスワードは6文字以上にしてください':/Email not confirmed/i.test(m)?'確認メールのリンクを開いてからログインしてください':/code not found/i.test(m)?'招待コードが見つかりません':/space is full/i.test(m)?'このスペースはもう二人そろっています':/fetch|network/i.test(m)?'つながりません。電波を確認してください':'うまくいきませんでした（'+m.slice(0,80)+'）'};
-function showGate(html){gate.innerHTML=`<div class="in">${html}</div>`;gate.hidden=false}
-function showConfig(){
-  showGate(`<h1>あしあと</h1><p class="mute">はじめに、Supabase の Project URL と Publishable key を入れてください。</p><form id="cf"><label>Project URL<input id="cu" type="url" required placeholder="https://xxxx.supabase.co" autocomplete="off"></label><label>Publishable key<input id="ck" required placeholder="sb_publishable_…" autocomplete="off"></label><button class="btn p">次へ</button></form>`);
-  $('#cf').onsubmit=e=>{e.preventDefault();lsSet('ashiato-config',{url:$('#cu').value.trim(),key:$('#ck').value.trim()});location.reload()};
+// wish list: send to / receive from partner (no server)
+const b64e=str=>{const u=new TextEncoder().encode(str);let b='';for(let i=0;i<u.length;i+=8192)b+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(b).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const b64d=t=>{const b=atob(t.replace(/-/g,'+').replace(/_/g,'/'));const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return new TextDecoder().decode(u)};
+const CATS=['行きたい','食べたい','やりたい'];
+function wishPack(){const w=all('wish').map(x=>[x.k,x.text,CATS.indexOf(x.cat),x.done?1:0,x.doneDate||'',x.created||0,x.upd||x.created||0]);return b64e(JSON.stringify({f:settings().a||'',w}))}
+function wishUnpack(text){const m=String(text||'').match(/#w=([A-Za-z0-9_-]+)/);if(!m)return null;const o=JSON.parse(b64d(m[1]));if(!o||!Array.isArray(o.w))return null;
+  const list=o.w.filter(r=>Array.isArray(r)&&/^wi_[a-z0-9]+$/.test(r[0])&&typeof r[1]==='string').map(r=>({k:r[0],type:'wish',text:r[1].slice(0,80),cat:CATS[r[2]]||'やりたい',done:!!r[3],doneDate:/^\d{4}-\d{2}-\d{2}$/.test(r[4])?r[4]:'',created:+r[5]||Date.now(),upd:+r[6]||+r[5]||0}));
+  return{from:String(o.f||'').slice(0,20),list}}
+$('#wsend').onclick=async()=>{
+  const n=all('wish').length;if(!n)return toast('やりたいことがまだありません');
+  const url=location.origin+location.pathname+'#w='+wishPack();
+  const text=`${settings().a?settings().a+'から':''}やりたいことリスト（${n}件）\nあしあとの「受け取る」に貼り付けてね\n${url}`;
+  try{if(navigator.share){await navigator.share({text});return}}catch(e){if(e.name==='AbortError')return}
+  try{await navigator.clipboard.writeText(text);toast('コピーしました。LINEなどに貼って送ってください')}catch(e){openDlg(`<div class="sh"><h2>この文を送ってください</h2><textarea rows="6" readonly>${esc(text)}</textarea><div class="acts"><button class="btn p" data-close>閉じる</button></div></div>`)}
+};
+function wishReceive(text){
+  let r=null;try{r=wishUnpack(text)}catch(e){}
+  if(!r)return toast('やりたいことリストが見つかりませんでした');
+  const add=r.list.filter(w=>!items.has(w.k)),upd=r.list.filter(w=>{const l=items.get(w.k);return l&&(w.upd||0)>(l.upd||l.created||0)});
+  openDlg(`<div class="sh"><h2>${r.from?esc(r.from)+'から':''}届いたリスト</h2><p style="margin:0">${r.list.length}件のうち、新しいもの ${add.length}件、変わったもの ${upd.length}件を取り込みます。</p><div class="acts"><button class="btn g" data-close>やめる</button><button class="btn p" id="wimp"${add.length+upd.length?'':' disabled'}>取り込む</button></div></div>`);
+  $('#wimp').onclick=async()=>{for(const w of [...add,...upd])await put(w);dlg.close();go('wi');toast(`${add.length+upd.length}件を取り込みました`)};
 }
-function showLogin(msg=''){
-  showGate(`<h1>あしあと</h1><p class="mute">ふたりで使うために、メールアドレスでログインします。</p><form id="lf"><label>メールアドレス<input id="le" type="email" required autocomplete="email"></label><label>パスワード（6文字以上）<input id="lp" type="password" required minlength="6" autocomplete="current-password"></label><p class="err" id="lerr">${esc(msg)}</p><button class="btn p" id="lin">ログイン</button><div class="or">はじめて使う人</div><button type="button" class="btn" id="lup">このメールで登録する</button></form>`);
-  const go2=async up=>{const email=$('#le').value.trim(),password=$('#lp').value;if(!$('#lf').reportValidity())return;$('#lerr').textContent='';
-    const r=up?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
-    if(r.error)return $('#lerr').textContent=gateErr(r.error);
-    if(!r.data.session)return $('#lerr').textContent='確認メールを送りました。メールのリンクを開いたあと、ここでログインしてください。';
-    me=r.data.session.user;lsSet('ashiato-me',me.id);afterLogin()};
-  $('#lf').onsubmit=e=>{e.preventDefault();go2(false)};$('#lup').onclick=()=>go2(true);
-}
-function showPair(){
-  showGate(`<h1>ふたりのスペース</h1><p class="mute">どちらか一人がスペースを作り、もう一人は招待コードで参加します。</p><form id="pf"><label>あなたの名前<input id="pn" required maxlength="20" placeholder="例：はるひ"></label><p class="err" id="perr"></p>
-  <h2>はじめての人</h2><button type="button" class="btn p" id="pmk">スペースを作る</button><div class="or">または</div><h2>招待された人</h2><label>招待コード（6文字）<input id="pc" maxlength="6" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em"></label><button type="button" class="btn" id="pjn">参加する</button></form>`);
-  const nm=()=>{const n=$('#pn').value.trim();if(!n){$('#perr').textContent='名前を入れてください';$('#pn').focus()}return n};
-  $('#pmk').onclick=async()=>{const n=nm();if(!n)return;const{data,error}=await sb.rpc('create_space',{p_name:n});if(error)return $('#perr').textContent=gateErr(error);const r=Array.isArray(data)?data[0]:data;
-    showGate(`<h1>招待コード</h1><p class="mute">相手のスマホでこのアプリを開き、ログインしたあと、このコードを入れてもらってください。設定画面からもいつでも見られます。</p><div class="code">${esc(r.code)}</div><button class="btn p" id="pgo">はじめる</button>`);$('#pgo').onclick=afterLogin};
-  $('#pjn').onclick=async()=>{const n=nm();if(!n)return;const code=$('#pc').value.trim().toUpperCase();if(code.length!==6)return $('#perr').textContent='招待コードは6文字です';const{error}=await sb.rpc('join_space',{p_code:code,p_name:n});if(error)return $('#perr').textContent=gateErr(error);afterLogin()};
-}
-async function afterLogin(){
-  const{data,error}=await sb.from('members').select('space_id,spaces(id,code)').eq('user_id',meId()).limit(1);
-  if(error){if(space){gate.hidden=true;mode='offline';render();return}return showLogin(gateErr(error))}
-  if(!data.length)return showPair();
-  const nsp={id:data[0].space_id,code:data[0].spaces?.code||''};
-  if(space&&space.id!==nsp.id){items=new Map();try{await itx(cdb,'readwrite',x=>x.clear())}catch(e){}}
-  space=nsp;lsSet('ashiato-space',space);gate.hidden=true;await loadAll();subscribe();
-}
-async function loadAll(){
-  if(!sb||!space)return;
-  try{const ms=await sb.from('members').select('user_id,name').eq('space_id',space.id);if(ms.data){members=ms.data;lsSet('ashiato-members',members)}
-    const rows=[];for(let f=0;;f+=1000){const{data,error}=await sb.from('items').select('k,type,data,by').eq('space_id',space.id).order('k').range(f,f+999);if(error)throw error;rows.push(...data);if(data.length<1000)break}
-    items=new Map(rows.map(r=>[r.k,rowToItem(r)]));mode='cloud';cacheAll()}catch(e){mode='offline'}
-  render();
-}
-let rT;const later=()=>{clearTimeout(rT);rT=setTimeout(render,80)};
-function subscribe(){
-  if(chan)sb.removeChannel(chan);const f='space_id=eq.'+space.id;
-  const up=p=>{const r=p.new;if(!r||r.space_id!==space.id)return;const v=rowToItem(r);items.set(v.k,v);cachePut(v);later()};
-  chan=sb.channel('items-'+space.id)
-    .on('postgres_changes',{event:'INSERT',schema:'public',table:'items',filter:f},up)
-    .on('postgres_changes',{event:'UPDATE',schema:'public',table:'items',filter:f},up)
-    .on('postgres_changes',{event:'DELETE',schema:'public',table:'items'},p=>{const o=p.old;if(o&&(!o.space_id||o.space_id===space.id)&&items.has(o.k)){items.delete(o.k);cacheDel(o.k);later()}})
-    .subscribe();
-}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&sb&&space&&gate.hidden)loadAll()});
+$('#wrecv').onclick=()=>{
+  openDlg(`<form class="sh" id="wrf"><h2>リストを受け取る</h2><p class="small mute" style="margin:0">相手から届いたメッセージを、そのまま全部貼り付けてください。</p><textarea id="wrt" rows="5" required placeholder="ここに貼り付け"></textarea><div class="acts"><button type="button" class="btn" id="wpaste">貼り付け</button><button class="btn p">次へ</button></div></form>`);
+  $('#wpaste').onclick=async()=>{try{$('#wrt').value=await navigator.clipboard.readText()}catch(e){toast('長押しして貼り付けてください')}};
+  $('#wrf').onsubmit=e=>{e.preventDefault();wishReceive($('#wrt').value)};
+};
 
-async function boot(){
+async function init(){
   try{const t=sessionStorage.getItem('futari-tab');if(TITLES[t])go(t)}catch(e){}
-  try{cdb=await idbOpen('ashiato-cache','items');if(space){const l=await itx(cdb,'readonly',x=>x.getAll());items=new Map((l||[]).map(v=>[v.k,v]))}}catch(e){}
   render();
-  if(!CFG.url||!CFG.key||typeof supabase==='undefined')return showConfig();
-  try{sb=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}})}catch(e){lsSet('ashiato-config',{});return showConfig()}
-  const{data}=await sb.auth.getSession();
-  if(!data.session){if(space&&!navigator.onLine){mode='offline';render();return}return showLogin()}
-  me=data.session.user;lsSet('ashiato-me',me.id);afterLogin();
+  try{idb=await idbOpen('ashiato','items');const list=await itx(idb,'readonly',s=>s.getAll());items=new Map((list||[]).map(v=>[v.k,v]))}catch(e){toast('この端末ではデータを保存できません')}
+  mode='local';render();
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+  checkHash();
 }
-boot();
+function checkHash(){if(location.hash.startsWith('#w=')){const h=location.href;history.replaceState(null,'',location.pathname);wishReceive(h)}}
+window.addEventListener('hashchange',()=>{if(mode==='local')checkHash()});
+init();
 setInterval(()=>{if(mode!=='loading')renderHome()},60000);
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
